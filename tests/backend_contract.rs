@@ -1,4 +1,4 @@
-use audire::{AudioBuffer, AudireError, Transcript};
+use audire::{available_models, AudioBuffer, AudireError, ModelStatus, Transcript};
 
 #[test]
 fn audio_buffer_validates_input_and_reports_duration() {
@@ -25,4 +25,17 @@ fn transcript_reports_real_time_factor() {
         segments: Vec::new(),
     };
     assert_eq!(transcript.real_time_factor(), Some(0.25));
+}
+
+#[test]
+fn active_backends_cover_chinese_and_english() {
+    for model in available_models().iter().filter(|model| {
+        matches!(
+            model.status,
+            ModelStatus::Baseline | ModelStatus::Candidate | ModelStatus::InProgress
+        )
+    }) {
+        assert!(model.priority_languages.contains(&"zh"), "{}", model.id);
+        assert!(model.priority_languages.contains(&"en"), "{}", model.id);
+    }
 }

@@ -4,6 +4,8 @@ use serde::{Deserialize, Serialize};
 #[serde(rename_all = "snake_case")]
 pub enum ModelStatus {
     Baseline,
+    Candidate,
+    InProgress,
     Planned,
     Research,
 }
@@ -21,6 +23,8 @@ pub struct ModelDescriptor {
     pub id: &'static str,
     pub family: &'static str,
     pub status: ModelStatus,
+    /// Product-priority language codes covered by this backend.
+    pub priority_languages: [&'static str; 2],
     pub capabilities: BackendCapabilities,
 }
 
@@ -30,6 +34,7 @@ pub fn available_models() -> &'static [ModelDescriptor] {
             id: "whisper",
             family: "Whisper",
             status: ModelStatus::Baseline,
+            priority_languages: ["zh", "en"],
             capabilities: BackendCapabilities {
                 streaming: false,
                 timestamps: true,
@@ -40,7 +45,8 @@ pub fn available_models() -> &'static [ModelDescriptor] {
         ModelDescriptor {
             id: "qwen3-asr-0.6b",
             family: "Qwen3-ASR",
-            status: ModelStatus::Planned,
+            status: ModelStatus::Candidate,
+            priority_languages: ["zh", "en"],
             capabilities: BackendCapabilities {
                 streaming: true,
                 timestamps: false,
@@ -52,6 +58,7 @@ pub fn available_models() -> &'static [ModelDescriptor] {
             id: "sensevoice-small",
             family: "SenseVoice",
             status: ModelStatus::Research,
+            priority_languages: ["zh", "en"],
             capabilities: BackendCapabilities {
                 streaming: false,
                 timestamps: false,
@@ -63,6 +70,7 @@ pub fn available_models() -> &'static [ModelDescriptor] {
             id: "mimo-v2.5-asr",
             family: "MiMo-V2.5-ASR",
             status: ModelStatus::Research,
+            priority_languages: ["zh", "en"],
             capabilities: BackendCapabilities {
                 streaming: false,
                 timestamps: false,
