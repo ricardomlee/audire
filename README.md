@@ -110,6 +110,12 @@ nsys profile --trace=cuda,osrt --sample=none --cpuctxsw=none \
 nsys stats --report cuda_gpu_kern_sum,cuda_api_sum /tmp/audire-qwen.nsys-rep
 ```
 
+For a synchronized decoder breakdown without NVTX, set
+`AUDIRE_DECODER_BREAKDOWN=1`. Benchmark output then adds
+`decoder_layers_gpu` and `lm_head_gpu`. This mode synchronizes every generated
+token and is diagnostic only; do not compare its total latency with normal or
+CUDA Graph steady-state results.
+
 ## Development
 
 ```bash

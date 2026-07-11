@@ -572,6 +572,26 @@ impl Qwen3AsrBackend {
             name: "output_decode_cpu".into(),
             seconds: output_started.elapsed().as_secs_f64(),
         });
+        if let Some((layers_seconds, lm_head_seconds, attention_seconds, mlp_seconds)) =
+            self.decoder.take_breakdown()
+        {
+            stages.push(ProfileStage {
+                name: "decoder_layers_gpu".into(),
+                seconds: layers_seconds,
+            });
+            stages.push(ProfileStage {
+                name: "lm_head_gpu".into(),
+                seconds: lm_head_seconds,
+            });
+            stages.push(ProfileStage {
+                name: "decoder_attention_gpu".into(),
+                seconds: attention_seconds,
+            });
+            stages.push(ProfileStage {
+                name: "decoder_mlp_gpu".into(),
+                seconds: mlp_seconds,
+            });
+        }
         let generated_tokens = generated.len();
         Ok((output, stages, generated_tokens))
     }
