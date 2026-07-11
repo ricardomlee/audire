@@ -1,4 +1,5 @@
 use crate::{ModelDescriptor, Result, Transcript};
+use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct AudioBuffer {
@@ -40,6 +41,20 @@ pub struct TranscribeOptions {
     pub timestamps: bool,
 }
 
+/// One synchronized stage in a backend-specific inference profile.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ProfileStage {
+    pub name: String,
+    pub seconds: f64,
+}
+
+/// Model-independent profiling data returned alongside a transcript.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct InferenceProfile {
+    pub stages: Vec<ProfileStage>,
+    pub generated_tokens: Option<usize>,
+}
+
 pub trait AsrBackend: Send {
     fn descriptor(&self) -> &ModelDescriptor;
 
@@ -48,4 +63,25 @@ pub trait AsrBackend: Send {
         audio: &AudioBuffer,
         options: &TranscribeOptions,
     ) -> Result<Transcript>;
+
+    /// Transcribe while exposing backend stages. Backends can override this to
+    /// provide synchronized accelerator timings.
+    fn transcribe_profiled(
+        &mut self,
+        audio: &AudioBuffer,
+        options: &TranscribeOptions,
+    ) -> Result<(Transcript, InferenceProfile)> {
+        let transcript = self.transcribe(audio, options)?;
+        let seconds = transcript.processing_seconds;
+        Ok((
+            transcript,
+            InferenceProfile {
+                stages: vec![ProfileStage {
+                    name: "inference".into(),
+                    seconds,
+                }],
+                generated_tokens: None,
+            },
+        ))
+    }
 }

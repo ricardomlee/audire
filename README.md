@@ -11,6 +11,8 @@ an implementation-specific wrapper around Whisper, Qwen, or another model.
 - Offline files, long audio, and streaming through the same result types.
 - Reproducible CER/WER, latency, memory, and real-time-factor benchmarks.
 - Model selection based on measured quality rather than permanent defaults.
+- Mandarin, English, and Chinese-English code-switching are mandatory for the
+  active baseline and its eventual replacement.
 
 ## Planned Backends
 
@@ -21,9 +23,92 @@ an implementation-specific wrapper around Whisper, Qwen, or another model.
 | SenseVoice Small | Fast non-autoregressive backend candidate |
 | MiMo-V2.5-ASR | Chinese, dialect, noise, and multi-speaker research candidate |
 
-The initial repository contains the backend contract and model registry. See
-[Model selection](docs/MODEL_SELECTION.md) for the implementation order and
-selection criteria.
+The repository now includes a native Candle Whisper baseline behind the same
+backend contract intended for Qwen3-ASR and later models. See [Model
+selection](docs/MODEL_SELECTION.md) for the implementation order and selection
+criteria.
+
+Qwen3-ASR-0.6B is available as a quality candidate. Its Rust backend covers official
+language normalization, Chinese-English mixed-language output parsing,
+configuration validation, audio placeholder sizing, native log-Mel extraction,
+the complete Candle audio tower, Qwen3 decoding, audio embedding injection, and
+KV-cached generation through the existing `AsrBackend` contract.
+
+## Whisper baseline
+
+The default command downloads `openai/whisper-tiny` into the standard Hugging
+Face cache. Audio decoding, resampling, feature extraction, and inference all
+run in Rust.
+
+```bash
+cargo run --release -- transcribe speech.wav --language zh
+cargo run --release -- transcribe speech.wav --timestamps --json
+cargo run --release --features cuda -- transcribe speech.wav \
+  --backend qwen3-asr --device cuda --language zh
+```
+
+For offline use, place `config.json`, `tokenizer.json`, and
+`model.safetensors` in one directory:
+
+```bash
+cargo run --release -- transcribe speech.wav --model-dir ./models/whisper-tiny
+```
+
+WAV input is mixed to mono and resampled to 16 kHz. Build with `--features
+cuda`, `--features metal`, or `--features mkl` when the corresponding Candle
+backend is available, then select it with `--device` (except MKL, which
+accelerates CPU execution).
+
+## Profiling and benchmarks
+
+The benchmark command keeps one model resident, performs configurable warm-up
+iterations, and reports model loading, WAV decode, synchronized inference,
+end-to-end latency, RTF, generated tokens, and backend-specific stage timings.
+Use `--json` for regression tooling.
+
+```bash
+cargo run --release --features cuda -- benchmark speech.wav \
+  --model-dir ./models/Qwen3-ASR-0.6B \
+  --device cuda --language zh --warmup 1 --iterations 10
+```
+
+For a resident service or repeated fixed-size chunks, CUDA Graph capture is
+available as an opt-in path. Use two warm-up iterations: the first warms the
+decoder and its parameter cache, the second captures, and measured iterations
+then replay. Audio encoder graphs are cached by frame count and decoder graphs
+by absolute token offset.
+
+```bash
+target/release/audire benchmark speech.wav \
+  --model-dir ./models/Qwen3-ASR-0.6B \
+  --device cuda --language zh --cuda-graph \
+  --cuda-graph-max-tokens 64 --warmup 2 --iterations 10
+```
+
+Decoder graphs retain substantial CUDA graph state. The default limit captures
+at most 64 generated-token offsets; later tokens use the eager path. Increasing
+the limit trades memory and capture time for replay coverage. A larger KV cache
+allocation invalidates decoder graphs whose captured buffer addresses are no
+longer valid. Graph mode is therefore intended for serialized, model-resident
+workers, matching the mutable `AsrBackend` execution contract.
+
+Qwen3-ASR currently exposes `feature_extraction_cpu`, `feature_upload`,
+`audio_encoder_gpu`, `prompt_prepare`, `decoder_prefill_gpu`,
+`decoder_autoregressive`, and `output_decode_cpu`. CUDA is explicitly
+synchronized at stage boundaries so asynchronous kernel execution is charged
+to the stage that launched it. `decoder_autoregressive` includes GPU decoding,
+per-token synchronization, and transfer of the selected token ID to the host.
+
+For kernel-level analysis on systems with Nsight Systems installed:
+
+```bash
+nsys profile --trace=cuda,osrt --sample=none --cpuctxsw=none \
+  --output=/tmp/audire-qwen \
+  target/release/audire benchmark speech.wav \
+  --model-dir ./models/Qwen3-ASR-0.6B --device cuda \
+  --warmup 0 --iterations 1
+nsys stats --report cuda_gpu_kern_sum,cuda_api_sum /tmp/audire-qwen.nsys-rep
+```
 
 ## Development
 
@@ -32,8 +117,8 @@ cargo fmt --all -- --check
 cargo clippy --all-targets -- -D warnings
 cargo test --locked
 cargo run -- models
+cargo run --release -- transcribe --help
 ```
 
 Model weights, evaluation datasets, and generated audio are intentionally not
 stored in the repository.
-
