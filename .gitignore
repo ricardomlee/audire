@@ -1,0 +1,9 @@
+/target/
+/models/
+/outputs/
+/datasets/
+/.env
+*.wav
+*.mp3
+*.flac
+
