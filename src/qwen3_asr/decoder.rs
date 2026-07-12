@@ -3,7 +3,7 @@
 use super::TextConfig;
 use candle_core::{DType, Device, Module, Tensor};
 use candle_nn::{linear_no_bias, rms_norm, Embedding, Linear, RmsNorm, VarBuilder};
-use std::sync::Arc;
+use std::{sync::Arc, time::Instant};
 
 #[cfg(feature = "cuda")]
 use std::collections::HashMap;
@@ -116,6 +116,11 @@ pub(crate) struct Decoder {
     #[cfg(feature = "cuda")]
     graph_max_tokens: usize,
     cache_capacity: usize,
+    breakdown_enabled: bool,
+    breakdown_layers_seconds: f64,
+    breakdown_lm_head_seconds: f64,
+    breakdown_attention_seconds: f64,
+    breakdown_mlp_seconds: f64,
     #[cfg(feature = "cuda")]
     graphs: HashMap<usize, DecoderGraph>,
 }
@@ -159,6 +164,11 @@ impl Decoder {
             #[cfg(feature = "cuda")]
             graph_max_tokens,
             cache_capacity: 0,
+            breakdown_enabled: std::env::var_os("AUDIRE_DECODER_BREAKDOWN").is_some(),
+            breakdown_layers_seconds: 0.0,
+            breakdown_lm_head_seconds: 0.0,
+            breakdown_attention_seconds: 0.0,
+            breakdown_mlp_seconds: 0.0,
             #[cfg(feature = "cuda")]
             graphs: HashMap::new(),
         })
@@ -173,6 +183,10 @@ impl Decoder {
         embeddings: &Tensor,
         max_new_tokens: usize,
     ) -> candle_core::Result<Tensor> {
+        self.breakdown_layers_seconds = 0.0;
+        self.breakdown_lm_head_seconds = 0.0;
+        self.breakdown_attention_seconds = 0.0;
+        self.breakdown_mlp_seconds = 0.0;
         let prompt_length = embeddings.dim(1)?;
         let capacity = prompt_length.saturating_add(max_new_tokens.min(KV_CACHE_DECODE_RESERVE));
         if capacity > self.cache_capacity {
@@ -181,9 +195,12 @@ impl Decoder {
             self.graphs.clear();
             self.graph_warmed = false;
         }
-        self.graph_request = self.cuda_graph && self.device.is_cuda() && self.graph_warmed;
+        self.graph_request = self.cuda_graph
+            && !self.breakdown_enabled
+            && self.device.is_cuda()
+            && self.graph_warmed;
         self.graph_prompt_length = prompt_length;
-        self.graph_warmed = self.cuda_graph && self.device.is_cuda();
+        self.graph_warmed = self.cuda_graph && !self.breakdown_enabled && self.device.is_cuda();
         self.reset_cache(capacity);
         self.forward_embeddings(embeddings, 0)
     }
@@ -281,13 +298,52 @@ impl Decoder {
             .then(|| causal_mask(batch, length, offset, self.dtype, &self.device))
             .transpose()?;
         let mut hidden = embeddings.clone();
+        let layers_started = self.breakdown_start()?;
+        let breakdown_device = self.breakdown_enabled.then(|| self.device.clone());
         for layer in &mut self.layers {
-            hidden = layer.forward(&hidden, mask.as_ref(), offset)?;
+            let (next, attention_seconds, mlp_seconds) =
+                layer.forward(&hidden, mask.as_ref(), offset, breakdown_device.as_ref())?;
+            hidden = next;
+            self.breakdown_attention_seconds += attention_seconds;
+            self.breakdown_mlp_seconds += mlp_seconds;
         }
-        hidden
-            .apply(&self.norm)?
-            .narrow(1, length - 1, 1)?
-            .apply(&self.lm_head)
+        if let Some(started) = layers_started {
+            self.device.synchronize()?;
+            self.breakdown_layers_seconds += started.elapsed().as_secs_f64();
+        }
+        let hidden = hidden.apply(&self.norm)?.narrow(1, length - 1, 1)?;
+        let lm_head_started = self.breakdown_start()?;
+        let logits = hidden.apply(&self.lm_head)?;
+        if let Some(started) = lm_head_started {
+            self.device.synchronize()?;
+            self.breakdown_lm_head_seconds += started.elapsed().as_secs_f64();
+        }
+        Ok(logits)
+    }
+
+    fn breakdown_start(&self) -> candle_core::Result<Option<Instant>> {
+        if self.breakdown_enabled {
+            self.device.synchronize()?;
+            Ok(Some(Instant::now()))
+        } else {
+            Ok(None)
+        }
+    }
+
+    pub(crate) fn take_breakdown(&mut self) -> Option<(f64, f64, f64, f64)> {
+        self.breakdown_enabled.then(|| {
+            let result = (
+                self.breakdown_layers_seconds,
+                self.breakdown_lm_head_seconds,
+                self.breakdown_attention_seconds,
+                self.breakdown_mlp_seconds,
+            );
+            self.breakdown_layers_seconds = 0.0;
+            self.breakdown_lm_head_seconds = 0.0;
+            self.breakdown_attention_seconds = 0.0;
+            self.breakdown_mlp_seconds = 0.0;
+            result
+        })
     }
 
     fn reset_cache(&mut self, capacity: usize) {
@@ -336,15 +392,35 @@ impl DecoderLayer {
         input: &Tensor,
         mask: Option<&Tensor>,
         offset: usize,
-    ) -> candle_core::Result<Tensor> {
+        breakdown_device: Option<&Device>,
+    ) -> candle_core::Result<(Tensor, f64, f64)> {
+        if let Some(device) = breakdown_device {
+            device.synchronize()?;
+        }
+        let attention_started = breakdown_device.map(|_| Instant::now());
         let attention = self
             .attention
             .forward(&input.apply(&self.input_norm)?, mask, offset)?;
         let hidden = (input + attention)?;
+        let attention_seconds =
+            if let (Some(device), Some(started)) = (breakdown_device, attention_started) {
+                device.synchronize()?;
+                started.elapsed().as_secs_f64()
+            } else {
+                0.0
+            };
+        let mlp_started = breakdown_device.map(|_| Instant::now());
         let mlp = self
             .mlp
             .forward(&hidden.apply(&self.post_attention_norm)?)?;
-        hidden + mlp
+        let hidden = (hidden + mlp)?;
+        let mlp_seconds = if let (Some(device), Some(started)) = (breakdown_device, mlp_started) {
+            device.synchronize()?;
+            started.elapsed().as_secs_f64()
+        } else {
+            0.0
+        };
+        Ok((hidden, attention_seconds, mlp_seconds))
     }
 }
 

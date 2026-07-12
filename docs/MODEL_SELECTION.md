@@ -94,6 +94,13 @@ graph state, so decoder capture defaults to 64 token offsets and falls back to
 eager execution beyond the configured limit. These graph numbers describe the
 steady-state replay path and exclude first-use capture cost.
 
+`AUDIRE_DECODER_BREAKDOWN=1` enables a diagnostic synchronized breakdown. On
+the 19.72 s / 63-token sample, attention accounted for roughly 64% of measured
+decoder device time, MLP for 28%, and the tied-vocabulary LM head for 8%.
+Per-layer synchronization inflates absolute latency, so these values are used
+for hotspot ranking rather than steady-state performance claims. The result
+prioritizes a fused single-token GQA attention path over LM-head fusion.
+
 The official Chinese and English samples pass end-to-end on CUDA. Qwen3-ASR
 remains a candidate rather than the default until the private bilingual and
 code-switch evaluation gate is complete.
