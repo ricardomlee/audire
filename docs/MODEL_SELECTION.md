@@ -88,8 +88,9 @@ The optional CUDA Graph path now caches the audio encoder by frame shape and
 single-token decoder execution by absolute KV offset. It deliberately uses one
 eager decoder request followed by one capture request; later fixed-shape
 requests replay the graphs. On the same RTX 4060 Ti, the 2.68 s short sample
-dropped from roughly 96 ms to 60 ms, while the 19.72 s / 63-token sample dropped
-from roughly 611 ms to 476 ms. The latter retained about 2.4 GB of additional
+dropped from roughly 96 ms to 56 ms. After combining the decoder's Q, K, and V
+projections into one GEMV per layer, the 19.72 s / 63-token sample dropped from
+roughly 611 ms to 397 ms. The latter retained about 2.4 GB of additional
 graph state, so decoder capture defaults to 64 token offsets and falls back to
 eager execution beyond the configured limit. These graph numbers describe the
 steady-state replay path and exclude first-use capture cost.
@@ -98,8 +99,10 @@ steady-state replay path and exclude first-use capture cost.
 the 19.72 s / 63-token sample, attention accounted for roughly 64% of measured
 decoder device time, MLP for 28%, and the tied-vocabulary LM head for 8%.
 Per-layer synchronization inflates absolute latency, so these values are used
-for hotspot ranking rather than steady-state performance claims. The result
-prioritizes a fused single-token GQA attention path over LM-head fusion.
+for hotspot ranking rather than steady-state performance claims. Nsight then
+showed that GEMV kernels, especially the separate Q/K/V projections, dominated
+the aggregate attention time. Combining those weights preserved the attention
+formula and transcript while reducing graph nodes and improving replay latency.
 
 The official Chinese and English samples pass end-to-end on CUDA. Qwen3-ASR
 remains a candidate rather than the default until the private bilingual and
