@@ -92,6 +92,10 @@ allocation invalidates decoder graphs whose captured buffer addresses are no
 longer valid. Graph mode is therefore intended for serialized, model-resident
 workers, matching the mutable `AsrBackend` execution contract.
 
+The Qwen3 decoder combines the Q, K, and V projection weights at model load so
+single-token decoding launches one projection GEMV per layer instead of three.
+The projected tensor is split into views before the unchanged GQA computation.
+
 Qwen3-ASR currently exposes `feature_extraction_cpu`, `feature_upload`,
 `audio_encoder_gpu`, `prompt_prepare`, `decoder_prefill_gpu`,
 `decoder_autoregressive`, and `output_decode_cpu`. CUDA is explicitly

@@ -459,15 +459,15 @@ impl Mlp {
 }
 
 struct Attention {
-    query: Linear,
-    key: Linear,
-    value: Linear,
+    qkv: Linear,
     output: Linear,
     query_norm: RmsNorm,
     key_norm: RmsNorm,
     heads: usize,
     key_value_heads: usize,
     head_dim: usize,
+    query_size: usize,
+    key_value_size: usize,
     rotary: Arc<RotaryEmbedding>,
     cache: ReusableKvCache,
 }
@@ -478,22 +478,27 @@ impl Attention {
         rotary: Arc<RotaryEmbedding>,
         vb: VarBuilder,
     ) -> candle_core::Result<Self> {
+        let query = linear_no_bias(
+            config.hidden_size,
+            config.num_attention_heads * config.head_dim,
+            vb.pp("q_proj"),
+        )?;
+        let key = linear_no_bias(
+            config.hidden_size,
+            config.num_key_value_heads * config.head_dim,
+            vb.pp("k_proj"),
+        )?;
+        let value = linear_no_bias(
+            config.hidden_size,
+            config.num_key_value_heads * config.head_dim,
+            vb.pp("v_proj"),
+        )?;
+        let qkv = Linear::new(
+            Tensor::cat(&[query.weight(), key.weight(), value.weight()], 0)?,
+            None,
+        );
         Ok(Self {
-            query: linear_no_bias(
-                config.hidden_size,
-                config.num_attention_heads * config.head_dim,
-                vb.pp("q_proj"),
-            )?,
-            key: linear_no_bias(
-                config.hidden_size,
-                config.num_key_value_heads * config.head_dim,
-                vb.pp("k_proj"),
-            )?,
-            value: linear_no_bias(
-                config.hidden_size,
-                config.num_key_value_heads * config.head_dim,
-                vb.pp("v_proj"),
-            )?,
+            qkv,
             output: linear_no_bias(
                 config.num_attention_heads * config.head_dim,
                 config.hidden_size,
@@ -504,6 +509,8 @@ impl Attention {
             heads: config.num_attention_heads,
             key_value_heads: config.num_key_value_heads,
             head_dim: config.head_dim,
+            query_size: config.num_attention_heads * config.head_dim,
+            key_value_size: config.num_key_value_heads * config.head_dim,
             rotary,
             cache: ReusableKvCache::default(),
         })
@@ -516,16 +523,24 @@ impl Attention {
         offset: usize,
     ) -> candle_core::Result<Tensor> {
         let (batch, length, _) = input.dims3()?;
-        let query = input
-            .apply(&self.query)?
+        let qkv = input.apply(&self.qkv)?;
+        let query = qkv
+            .narrow(2, 0, self.query_size)?
+            .contiguous()?
             .reshape((batch, length, self.heads, self.head_dim))?
             .transpose(1, 2)?;
-        let key = input
-            .apply(&self.key)?
+        let key = qkv
+            .narrow(2, self.query_size, self.key_value_size)?
+            .contiguous()?
             .reshape((batch, length, self.key_value_heads, self.head_dim))?
             .transpose(1, 2)?;
-        let value = input
-            .apply(&self.value)?
+        let value = qkv
+            .narrow(
+                2,
+                self.query_size + self.key_value_size,
+                self.key_value_size,
+            )?
+            .contiguous()?
             .reshape((batch, length, self.key_value_heads, self.head_dim))?
             .transpose(1, 2)?;
         let query = query.flatten(0, 2)?.apply(&self.query_norm)?.reshape((
@@ -572,10 +587,7 @@ fn repeat_key_value(input: &Tensor, repeats: usize) -> candle_core::Result<Tenso
         return Ok(input.clone());
     }
     let (batch, heads, sequence, dimension) = input.dims4()?;
-    input
-        .unsqueeze(2)?
-        .expand((batch, heads, repeats, sequence, dimension))?
-        .reshape((batch, heads * repeats, sequence, dimension))
+    Tensor::cat(&vec![input; repeats], 2)?.reshape((batch, heads * repeats, sequence, dimension))
 }
 
 struct RotaryEmbedding {
