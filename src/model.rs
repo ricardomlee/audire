@@ -48,7 +48,7 @@ pub fn available_models() -> &'static [ModelDescriptor] {
             status: ModelStatus::Candidate,
             priority_languages: ["zh", "en"],
             capabilities: BackendCapabilities {
-                streaming: true,
+                streaming: false,
                 timestamps: false,
                 language_detection: true,
                 long_audio: true,

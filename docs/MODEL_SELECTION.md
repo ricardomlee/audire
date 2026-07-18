@@ -106,7 +106,9 @@ formula and transcript while reducing graph nodes and improving replay latency.
 
 The official Chinese and English samples pass end-to-end on CUDA. Qwen3-ASR
 remains a candidate rather than the default until the private bilingual and
-code-switch evaluation gate is complete.
+code-switch evaluation gate is complete. The model family supports streaming,
+but Audire's current backend contract remains whole-buffer only, so streaming
+is not advertised as an implemented backend capability yet.
 
 ### 3. SenseVoice Small
 

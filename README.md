@@ -59,6 +59,36 @@ cuda`, `--features metal`, or `--features mkl` when the corresponding Candle
 backend is available, then select it with `--device` (except MKL, which
 accelerates CPU execution).
 
+## Quality evaluation
+
+`audire evaluate` scores a labeled JSONL manifest with character error rate
+(CER) for Chinese, word error rate (WER) for English, and mixed error rate
+(MER) for Chinese-English code-switching. Audio paths are resolved relative to
+the manifest. Each non-empty line has this shape:
+
+```json
+{"id":"zh-001","audio":"audio/zh-001.wav","reference":"你好，世界。","language":"zh","tags":["clean"]}
+{"id":"mix-001","audio":"audio/mix-001.wav","reference":"请 review 这个 PR","tags":["code-switch"]}
+```
+
+The optional `language` field is the expected ISO-style language label and is
+used to score automatic language detection. Add `force_language` when a case
+should bypass detection and force a backend language; `prompt` and `tags` are
+also optional. Text normalization is Unicode NFKC plus lowercase. CER removes
+whitespace and punctuation, WER uses alphanumeric word runs, and MER counts
+each Han character and each contiguous Latin-alphanumeric word as one unit.
+
+```bash
+cargo run --release -- evaluate ./evaluation/manifest.jsonl \
+  --backend whisper --device cpu --json > whisper-report.json
+cargo run --release --features cuda -- evaluate ./evaluation/manifest.jsonl \
+  --backend qwen3-asr --device cuda --json > qwen3-report.json
+```
+
+The JSON report includes corpus-level micro rates, mean per-sample macro rates,
+automatic language-detection accuracy, RTF, and every reference/hypothesis
+pair. Keep private evaluation audio and manifests outside the repository.
+
 ## Profiling and benchmarks
 
 The benchmark command keeps one model resident, performs configurable warm-up

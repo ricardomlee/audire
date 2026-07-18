@@ -1,11 +1,11 @@
 use audire::{
-    available_models, decode_audio_file,
+    available_models, decode_audio_file, evaluate_manifest,
     qwen3_asr::{
         Qwen3AsrBackend, Qwen3AsrBackendConfig, Qwen3AsrModelSource,
         DEFAULT_MODEL_ID as DEFAULT_QWEN_MODEL,
     },
     whisper::{WhisperBackend, WhisperBackendConfig, WhisperModelSource},
-    AsrBackend, DevicePreference, TranscribeOptions,
+    AsrBackend, DevicePreference, EvaluationReport, TranscribeOptions,
 };
 use clap::{Parser, Subcommand, ValueEnum};
 use serde::Serialize;
@@ -66,6 +66,32 @@ enum Command {
         /// Maximum generated-token offsets cached as decoder CUDA graphs.
         #[arg(long, default_value_t = 64)]
         cuda_graph_max_tokens: usize,
+    },
+    /// Evaluate a backend against a labeled JSONL audio manifest.
+    Evaluate {
+        /// JSONL manifest; relative audio paths resolve from its directory.
+        manifest: PathBuf,
+        /// Inference backend.
+        #[arg(long, value_enum, default_value = "qwen3-asr")]
+        backend: BackendChoice,
+        /// Directory containing the selected backend's model files.
+        #[arg(long, conflicts_with = "model_id")]
+        model_dir: Option<PathBuf>,
+        /// Hugging Face model repository used when --model-dir is omitted.
+        #[arg(long)]
+        model_id: Option<String>,
+        /// Hugging Face branch, tag, or commit.
+        #[arg(long, default_value = "main")]
+        revision: String,
+        /// Execution device.
+        #[arg(long, value_enum, default_value_t)]
+        device: DevicePreference,
+        /// Maximum autoregressive tokens for Qwen3-ASR.
+        #[arg(long, default_value_t = 512)]
+        max_new_tokens: usize,
+        /// Emit the full report, including every sample, as JSON.
+        #[arg(long)]
+        json: bool,
     },
     /// Benchmark model loading, audio I/O, and synchronized inference stages.
     Benchmark {
@@ -227,6 +253,35 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 println!("{}", transcript.text);
             }
         }
+        Command::Evaluate {
+            manifest,
+            backend,
+            model_dir,
+            model_id,
+            revision,
+            device,
+            max_new_tokens,
+            json,
+        } => {
+            let mut backend = load_backend(
+                backend,
+                model_dir,
+                model_id,
+                revision,
+                device,
+                max_new_tokens,
+                CudaGraphOptions {
+                    enabled: false,
+                    max_tokens: 64,
+                },
+            )?;
+            let report = evaluate_manifest(backend.as_mut(), &manifest)?;
+            if json {
+                println!("{}", serde_json::to_string_pretty(&report)?);
+            } else {
+                print_evaluation(&report);
+            }
+        }
         Command::Benchmark {
             input,
             backend,
@@ -327,6 +382,35 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     }
     Ok(())
+}
+
+fn print_evaluation(report: &EvaluationReport) {
+    println!("backend: {}", report.backend);
+    println!("samples: {}", report.sample_count);
+    println!("audio: {:.3}s", report.audio_seconds);
+    println!(
+        "inference: {:.3}s (RTF {:.4})",
+        report.processing_seconds, report.real_time_factor
+    );
+    if let Some(language) = &report.language_detection {
+        println!(
+            "language detection: {:.2}% ({}/{})",
+            language.accuracy * 100.0,
+            language.correct,
+            language.sample_count
+        );
+    }
+    println!("metrics:");
+    for (name, metric) in &report.metrics {
+        println!(
+            "  {name}: {:.2}% micro / {:.2}% macro ({} edits / {} units, {} samples)",
+            metric.micro_error_rate * 100.0,
+            metric.macro_error_rate * 100.0,
+            metric.edits,
+            metric.reference_units,
+            metric.sample_count
+        );
+    }
 }
 
 fn load_backend(

@@ -3,6 +3,7 @@
 mod audio;
 mod backend;
 mod device;
+mod evaluation;
 mod model;
 pub mod qwen3_asr;
 mod transcript;
@@ -11,6 +12,10 @@ pub mod whisper;
 pub use audio::decode_audio_file;
 pub use backend::{AsrBackend, AudioBuffer, InferenceProfile, ProfileStage, TranscribeOptions};
 pub use device::DevicePreference;
+pub use evaluation::{
+    evaluate_manifest, EvaluationMetric, EvaluationMetricSummary, EvaluationReport,
+    EvaluationSample, EvaluationSampleResult, LanguageDetectionSummary,
+};
 pub use model::{available_models, BackendCapabilities, ModelDescriptor, ModelStatus};
 pub use transcript::{Segment, Transcript};
 
@@ -30,6 +35,8 @@ pub enum AudireError {
     ModelResource(String),
     #[error("unsupported option: {0}")]
     UnsupportedOption(String),
+    #[error("evaluation error: {0}")]
+    Evaluation(String),
 }
 
 pub type Result<T> = std::result::Result<T, AudireError>;
