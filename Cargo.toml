@@ -23,12 +23,19 @@ thiserror = "2.0"
 tokenizers = { version = "0.22.0", default-features = false, features = ["fancy-regex"] }
 unicode-normalization = "0.1"
 cudarc = { version = "0.19.8", optional = true, default-features = false }
+axum = { version = "0.8", features = ["multipart"], optional = true }
+tokio = { version = "1.40", features = ["full"], optional = true }
+tower-http = { version = "0.6", features = ["trace"], optional = true }
+tracing = { version = "0.1", optional = true }
+tracing-subscriber = { version = "0.3", features = ["env-filter"], optional = true }
 
 [dev-dependencies]
 tempfile = "3.14"
+tower = { version = "0.5", features = ["util"] }
 
 [features]
 default = []
 cuda = ["candle-core/cuda", "candle-nn/cuda", "candle-transformers/cuda", "dep:cudarc"]
 metal = ["candle-core/metal", "candle-nn/metal", "candle-transformers/metal"]
 mkl = ["candle-core/mkl", "candle-nn/mkl", "candle-transformers/mkl"]
+http-api = ["dep:axum", "dep:tokio", "dep:tower-http", "dep:tracing", "dep:tracing-subscriber"]

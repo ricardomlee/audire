@@ -1,12 +1,28 @@
 use crate::{AudioBuffer, AudireError, Result};
-use std::path::Path;
+use std::{io::Cursor, path::Path};
 
 /// Decode a WAV file, mix all channels to mono, and resample it when requested.
 pub fn decode_audio_file(path: impl AsRef<Path>, target_sample_rate: u32) -> Result<AudioBuffer> {
     if target_sample_rate == 0 {
         return Err(AudireError::InvalidSampleRate);
     }
-    let mut reader = hound::WavReader::open(path.as_ref()).map_err(audio_error)?;
+    let reader = hound::WavReader::open(path.as_ref()).map_err(audio_error)?;
+    decode_wav(reader, target_sample_rate)
+}
+
+/// Decode WAV bytes, mix all channels to mono, and resample them when requested.
+pub fn decode_wav_bytes(bytes: &[u8], target_sample_rate: u32) -> Result<AudioBuffer> {
+    if target_sample_rate == 0 {
+        return Err(AudireError::InvalidSampleRate);
+    }
+    let reader = hound::WavReader::new(Cursor::new(bytes)).map_err(audio_error)?;
+    decode_wav(reader, target_sample_rate)
+}
+
+fn decode_wav<R: std::io::Read>(
+    mut reader: hound::WavReader<R>,
+    target_sample_rate: u32,
+) -> Result<AudioBuffer> {
     let spec = reader.spec();
     if spec.channels == 0 || spec.sample_rate == 0 {
         return Err(AudireError::Audio("invalid WAV stream metadata".into()));
@@ -141,5 +157,23 @@ mod tests {
         let audio = decode_audio_file(file.path(), 16_000).unwrap();
         assert_eq!(audio.sample_rate(), 16_000);
         assert_eq!(audio.samples(), [0.0, 0.125, 0.25, 0.25]);
+    }
+
+    #[test]
+    fn decodes_wav_from_memory() {
+        let file = tempfile::NamedTempFile::new().unwrap();
+        let spec = hound::WavSpec {
+            channels: 1,
+            sample_rate: 16_000,
+            bits_per_sample: 16,
+            sample_format: hound::SampleFormat::Int,
+        };
+        let mut writer = hound::WavWriter::new(file.reopen().unwrap(), spec).unwrap();
+        writer.write_sample(16_384_i16).unwrap();
+        writer.finalize().unwrap();
+
+        let bytes = std::fs::read(file.path()).unwrap();
+        let audio = decode_wav_bytes(&bytes, 16_000).unwrap();
+        assert_eq!(audio.samples(), [0.5]);
     }
 }

@@ -89,6 +89,43 @@ The JSON report includes corpus-level micro rates, mean per-sample macro rates,
 automatic language-detection accuracy, RTF, and every reference/hypothesis
 pair. Keep private evaluation audio and manifests outside the repository.
 
+## HTTP service
+
+Build with `http-api` to load one backend at startup and expose a
+model-resident transcription service. Like the serving design in
+`gpt-sovits-rs`, inference is serialized behind a bounded-wait queue because
+the backend and its CUDA Graph state are mutable.
+
+```bash
+cargo run --release --features "cuda,http-api" -- serve \
+  --backend qwen3-asr --device cuda --cuda-graph \
+  --model-dir ./models/Qwen3-ASR-0.6B
+```
+
+The default address is `127.0.0.1:8080`. Check readiness and the resident model:
+
+```bash
+curl http://127.0.0.1:8080/health
+curl http://127.0.0.1:8080/status
+curl http://127.0.0.1:8080/v1/models
+```
+
+Send an OpenAI-style multipart transcription request. The `model` value must
+match the ID returned by `/v1/models`.
+
+```bash
+curl http://127.0.0.1:8080/v1/audio/transcriptions \
+  -F file=@speech.wav \
+  -F model=qwen3-asr-0.6b \
+  -F language=zh \
+  -F response_format=json
+```
+
+The first service version accepts WAV uploads and `json` or `text` responses.
+Unsupported streaming, timestamp, temperature, format, and model requests
+return structured OpenAI-style errors instead of being silently ignored. See
+[HTTP API](docs/HTTP_API.md) for endpoint details and operational limits.
+
 ## Profiling and benchmarks
 
 The benchmark command keeps one model resident, performs configurable warm-up
@@ -156,6 +193,7 @@ CUDA Graph steady-state results.
 cargo fmt --all -- --check
 cargo clippy --all-targets -- -D warnings
 cargo test --locked
+cargo test --locked --features http-api
 cargo run -- models
 cargo run --release -- transcribe --help
 ```

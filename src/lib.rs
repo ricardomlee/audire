@@ -9,7 +9,10 @@ pub mod qwen3_asr;
 mod transcript;
 pub mod whisper;
 
-pub use audio::decode_audio_file;
+#[cfg(feature = "http-api")]
+pub mod server;
+
+pub use audio::{decode_audio_file, decode_wav_bytes};
 pub use backend::{AsrBackend, AudioBuffer, InferenceProfile, ProfileStage, TranscribeOptions};
 pub use device::DevicePreference;
 pub use evaluation::{

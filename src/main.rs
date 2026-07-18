@@ -11,6 +11,9 @@ use clap::{Parser, Subcommand, ValueEnum};
 use serde::Serialize;
 use std::{collections::BTreeMap, path::PathBuf, time::Instant};
 
+#[cfg(feature = "http-api")]
+use audire::server::ServerConfig;
+
 #[derive(Debug, Parser)]
 #[command(name = "audire", version, about = "Local speech recognition")]
 struct Cli {
@@ -92,6 +95,46 @@ enum Command {
         /// Emit the full report, including every sample, as JSON.
         #[arg(long)]
         json: bool,
+    },
+    /// Start a model-resident OpenAI-compatible HTTP transcription service.
+    #[cfg(feature = "http-api")]
+    Serve {
+        /// Inference backend loaded before the server becomes ready.
+        #[arg(long, value_enum, default_value = "qwen3-asr")]
+        backend: BackendChoice,
+        /// Directory containing the selected backend's model files.
+        #[arg(long, conflicts_with = "model_id")]
+        model_dir: Option<PathBuf>,
+        /// Hugging Face model repository used when --model-dir is omitted.
+        #[arg(long)]
+        model_id: Option<String>,
+        /// Hugging Face branch, tag, or commit.
+        #[arg(long, default_value = "main")]
+        revision: String,
+        /// Execution device.
+        #[arg(long, value_enum, default_value_t)]
+        device: DevicePreference,
+        /// Maximum autoregressive tokens for Qwen3-ASR.
+        #[arg(long, default_value_t = 512)]
+        max_new_tokens: usize,
+        /// Capture and replay CUDA graphs for repeated request shapes.
+        #[arg(long)]
+        cuda_graph: bool,
+        /// Maximum generated-token offsets cached as decoder CUDA graphs.
+        #[arg(long, default_value_t = 64)]
+        cuda_graph_max_tokens: usize,
+        /// Interface on which the HTTP service listens.
+        #[arg(long, default_value = "127.0.0.1")]
+        host: String,
+        /// HTTP service port.
+        #[arg(long, default_value_t = 8080)]
+        port: u16,
+        /// Maximum seconds a request may wait for the serialized inference worker.
+        #[arg(long, default_value_t = 120)]
+        queue_timeout_secs: u64,
+        /// Maximum complete multipart request body size.
+        #[arg(long, default_value_t = 25 * 1024 * 1024)]
+        max_upload_bytes: usize,
     },
     /// Benchmark model loading, audio I/O, and synchronized inference stages.
     Benchmark {
@@ -281,6 +324,43 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             } else {
                 print_evaluation(&report);
             }
+        }
+        #[cfg(feature = "http-api")]
+        Command::Serve {
+            backend,
+            model_dir,
+            model_id,
+            revision,
+            device,
+            max_new_tokens,
+            cuda_graph,
+            cuda_graph_max_tokens,
+            host,
+            port,
+            queue_timeout_secs,
+            max_upload_bytes,
+        } => {
+            let backend = load_backend(
+                backend,
+                model_dir,
+                model_id,
+                revision,
+                device,
+                max_new_tokens,
+                CudaGraphOptions {
+                    enabled: cuda_graph,
+                    max_tokens: cuda_graph_max_tokens,
+                },
+            )?;
+            audire::server::run(
+                backend,
+                ServerConfig {
+                    host,
+                    port,
+                    queue_timeout: std::time::Duration::from_secs(queue_timeout_secs),
+                    max_upload_bytes,
+                },
+            )?;
         }
         Command::Benchmark {
             input,
